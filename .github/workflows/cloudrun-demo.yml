@@ -69,10 +69,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Fail fast on missing secrets
+        # GitHub expands ${{ }} expressions before the shell runs, so the
+        # secrets context cannot be indexed with a runtime shell variable
+        # (that produced the "Unrecognized named-value: 'name'" workflow
+        # error). Instead the required secrets are mapped to step env
+        # vars — unset secrets arrive as empty strings — and the shell
+        # loop reads them via bash indirect expansion.
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_DEPLOY_SA: ${{ secrets.GCP_DEPLOY_SA }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ secrets.GCP_REGION }}
         run: |
           missing=0
           for name in GCP_WIF_PROVIDER GCP_DEPLOY_SA GCP_PROJECT_ID GCP_REGION; do
-            if [ -z "${{ secrets[name] }}" ]; then
+            if [ -z "${!name}" ]; then
               echo "ERROR: repository secret $name is not set (values come from the infra/cloudrun terraform outputs)."
               missing=1
             fi

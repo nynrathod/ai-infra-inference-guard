@@ -170,7 +170,14 @@ func main() {
                                 Gate:       gate,
                                 Collector:  collector,
                                 Traffic:    traffic,
-                                TenantKeys: tenantKeys(cfg.DemoKeys),
+                                // Every card the overview lists is derived from
+                                // the full API key set, so the traffic controls
+                                // must accept the same set: GATEWAY_DEMO_KEYS
+                                // only filters which keys the playground
+                                // publishes, never which tenants can be driven.
+                                // Inverting the full map guarantees a listed
+                                // tenant is never rejected as unknown.
+                                TenantKeys: tenantKeys(cfg.APIKeys),
                         })),
                         router.WithV1Gate(gate.Middleware),
                         router.WithCORS(middleware.CORS(cfg.DemoCORSOrigins)),
@@ -259,7 +266,9 @@ func tenantList(keys map[string]string) []string {
 }
 
 // tenantKeys inverts the key->tenant map into tenant->key so the traffic
-// generator can be driven per tenant.
+// generator can be driven per tenant. It is built from the full API key map
+// (never the published demo subset) so the drivable set always covers every
+// tenant the overview lists; the chosen key stays server-side.
 func tenantKeys(keys map[string]string) map[string]string {
         out := make(map[string]string, len(keys))
         for key, tenant := range keys {
