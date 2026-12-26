@@ -1,0 +1,148 @@
+# Deploys the demo gateway to Cloud Run — and nothing else.
+#
+# Scope:
+#   - tests the Go module, then builds the root Dockerfile (the same
+#     distroless gateway image the Kubernetes stack uses) and updates the
+#     `inference-guard-gateway` Cloud Run service, scale-to-zero;
+#   - the Kubernetes stack (deploy/, infra/gcp, the justfile's cluster
+#     recipes) is untouched by this workflow — cluster deploys stay manual
+#     via `just up`, exactly as before.
+#
+# Prerequisites (created once by infra/cloudrun — see `just cloudrun-up`):
+#   GitHub repository secrets, values printed by the terraform outputs:
+#     GCP_WIF_PROVIDER  full workload identity provider name
+#     GCP_DEPLOY_SA     deployer service account email
+#     GCP_PROJECT_ID    GCP project id
+#     GCP_REGION        region, e.g. us-central1
+#   Optional secrets:
+#     DEMO_KEYS    "key=tenant,key=tenant" demo credentials (default: dev-key-a/tenant-a + dev-key-b/tenant-b)
+#     SANDBOX_PIN  PIN required to mint sandbox keys (unset = no PIN)
+#     CORS_ORIGIN  allowed browser origin (default: *)
+
+name: cloudrun-demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cmd/gateway/**'
+      - 'internal/**'
+      - 'cloudrun/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/cloudrun-demo.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cloudrun-demo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # Keyless Workload Identity Federation: no service account keys anywhere.
+  id-token: write
+
+jobs:
+  test:
+    name: Go tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+
+  deploy:
+    name: Deploy gateway to Cloud Run
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      SERVICE: inference-guard-gateway
+      REPOSITORY: inference-guard-demo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail fast on missing secrets
+        run: |
+          missing=0
+          for name in GCP_WIF_PROVIDER GCP_DEPLOY_SA GCP_PROJECT_ID GCP_REGION; do
+            if [ -z "${{ secrets[name] }}" ]; then
+              echo "ERROR: repository secret $name is not set (values come from the infra/cloudrun terraform outputs)."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ]
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure docker auth for Artifact Registry
+        run: gcloud auth configure-docker "${{ secrets.GCP_REGION }}-docker.pkg.dev"
+
+      - name: Build and push the image
+        id: build
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ secrets.GCP_REGION }}
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/gateway:${GITHUB_SHA}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Compose the demo environment
+        id: env
+        env:
+          DEMO_KEYS: ${{ secrets.DEMO_KEYS }}
+          SANDBOX_PIN: ${{ secrets.SANDBOX_PIN }}
+          CORS_ORIGIN: ${{ secrets.CORS_ORIGIN }}
+        run: |
+          {
+            echo 'env_vars<<ENVEOF'
+            echo 'GATEWAY_ADDR=:8080'
+            echo 'GATEWAY_UPSTREAM=http://127.0.0.1:8001'
+            echo "GATEWAY_API_KEYS=${DEMO_KEYS:-dev-key-a=tenant-a,dev-key-b=tenant-b}"
+            echo 'GATEWAY_DEMO_ENABLED=true'
+            echo 'GATEWAY_MOCK_ENABLED=true'
+            echo 'GATEWAY_MOCK_ADDR=127.0.0.1:8001'
+            echo 'GATEWAY_AIMD_ENABLED=true'
+            echo 'GATEWAY_TOKEN_ESTIMATOR=chars4'
+            echo "GATEWAY_DEMO_CORS_ORIGINS=${CORS_ORIGIN:-*}"
+            echo 'GATEWAY_DEMO_SESSION_TTL=30m'
+            if [ -n "$SANDBOX_PIN" ]; then
+              echo "GATEWAY_DEMO_SANDBOX_PIN=$SANDBOX_PIN"
+            fi
+            echo 'ENVEOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          image: ${{ steps.build.outputs.image }}
+          region: ${{ secrets.GCP_REGION }}
+          env_vars: ${{ steps.env.outputs.env_vars }}
+          flags: >-
+            --allow-unauthenticated
+            --cpu=1
+            --memory=512Mi
+            --min-instances=0
+            --max-instances=1
+            --concurrency=80
+            --timeout=300s
+
+      - name: Report
+        run: |
+          echo "Gateway API: ${{ steps.deploy.outputs.url }}"
+          echo "Idle cost: \$0 (scale-to-zero); next push to main redeploys automatically."

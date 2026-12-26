@@ -270,3 +270,114 @@ func TestLoadRejectsNegativeRateLimit(t *testing.T) {
 		t.Fatal("Load() accepted a negative rate limit")
 	}
 }
+
+func TestLoadDemoDisabledByDefault(t *testing.T) {
+	t.Setenv("GATEWAY_UPSTREAM", "http://localhost:8000")
+	t.Setenv("GATEWAY_API_KEYS", "sk-a=tenant-a")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DemoEnabled || cfg.MockEnabled {
+		t.Fatal("demo and mock must default to disabled")
+	}
+	if cfg.DemoSessionTTL != 30*time.Minute {
+		t.Errorf("DemoSessionTTL = %v, want 30m", cfg.DemoSessionTTL)
+	}
+	if len(cfg.DemoCORSOrigins) != 1 || cfg.DemoCORSOrigins[0] != "*" {
+		t.Errorf("DemoCORSOrigins = %v, want [*]", cfg.DemoCORSOrigins)
+	}
+	// With no subset configured, every key is publishable.
+	if len(cfg.DemoKeys) != 1 || cfg.DemoKeys["sk-a"] != "tenant-a" {
+		t.Errorf("DemoKeys = %v, want all keys", cfg.DemoKeys)
+	}
+}
+
+func TestLoadDemoConfig(t *testing.T) {
+	t.Setenv("GATEWAY_UPSTREAM", "http://localhost:8000")
+	t.Setenv("GATEWAY_API_KEYS", "dev-key-a=tenant-a,dev-key-b=tenant-b,secret=tenant-c")
+	t.Setenv("GATEWAY_DEMO_ENABLED", "true")
+	t.Setenv("GATEWAY_DEMO_SESSION_TTL", "15m")
+	t.Setenv("GATEWAY_DEMO_MAX_SESSIONS", "25")
+	t.Setenv("GATEWAY_DEMO_MINT_PER_MINUTE", "5")
+	t.Setenv("GATEWAY_DEMO_CORS_ORIGINS", "https://ui.example.com, http://localhost:5173")
+	t.Setenv("GATEWAY_DEMO_SANDBOX_PIN", "let-me-in")
+	t.Setenv("GATEWAY_DEMO_KEYS", "dev-key-a=tenant-a,dev-key-b=tenant-b")
+	t.Setenv("GATEWAY_DEMO_TRAFFIC_MAX_CONCURRENCY", "24")
+	t.Setenv("GATEWAY_DEMO_TRAFFIC_MODEL", "custom-model")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.DemoEnabled {
+		t.Fatal("DemoEnabled = false, want true")
+	}
+	if cfg.DemoSessionTTL != 15*time.Minute {
+		t.Errorf("DemoSessionTTL = %v, want 15m", cfg.DemoSessionTTL)
+	}
+	if cfg.DemoMaxSessions != 25 || cfg.DemoMintPerMinute != 5 {
+		t.Errorf("mint settings = %d/%d, want 25/5", cfg.DemoMaxSessions, cfg.DemoMintPerMinute)
+	}
+	if cfg.DemoSandboxPin != "let-me-in" {
+		t.Errorf("DemoSandboxPin = %q", cfg.DemoSandboxPin)
+	}
+	if len(cfg.DemoKeys) != 2 || cfg.DemoKeys["dev-key-a"] != "tenant-a" {
+		t.Errorf("DemoKeys = %v, want the configured subset", cfg.DemoKeys)
+	}
+	if cfg.DemoTrafficMaxConc != 24 || cfg.DemoTrafficModel != "custom-model" {
+		t.Errorf("traffic = %d/%q", cfg.DemoTrafficMaxConc, cfg.DemoTrafficModel)
+	}
+}
+
+func TestLoadDemoKeysMustMatchAPIKeys(t *testing.T) {
+	t.Setenv("GATEWAY_UPSTREAM", "http://localhost:8000")
+	t.Setenv("GATEWAY_API_KEYS", "dev-key-a=tenant-a")
+	t.Setenv("GATEWAY_DEMO_KEYS", "dev-key-a=tenant-z")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("a demo key with a mismatched tenant must fail fast")
+	}
+}
+
+func TestLoadMockConfig(t *testing.T) {
+	t.Setenv("GATEWAY_UPSTREAM", "http://localhost:8000")
+	t.Setenv("GATEWAY_API_KEYS", "sk-a=tenant-a")
+	t.Setenv("GATEWAY_MOCK_ENABLED", "true")
+	t.Setenv("GATEWAY_MOCK_ADDR", "127.0.0.1:9001")
+	t.Setenv("GATEWAY_MOCK_TTFT", "250ms")
+	t.Setenv("GATEWAY_MOCK_TOKEN_DELAY", "20ms")
+	t.Setenv("GATEWAY_MOCK_SATURATION_CONCURRENCY", "6")
+	t.Setenv("GATEWAY_MOCK_MAX_TOKENS", "256")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.MockEnabled || cfg.MockAddr != "127.0.0.1:9001" {
+		t.Fatalf("mock = %v %q", cfg.MockEnabled, cfg.MockAddr)
+	}
+	if cfg.MockTTFT != 250*time.Millisecond || cfg.MockTokenDelay != 20*time.Millisecond {
+		t.Errorf("mock timings = %v/%v", cfg.MockTTFT, cfg.MockTokenDelay)
+	}
+	if cfg.MockSaturationConcurrency != 6 || cfg.MockMaxTokens != 256 {
+		t.Errorf("mock tuning = %d/%d", cfg.MockSaturationConcurrency, cfg.MockMaxTokens)
+	}
+	// With no explicit traffic model, generated traffic uses the mock's model.
+	if cfg.DemoTrafficModel != cfg.MockModel {
+		t.Errorf("DemoTrafficModel = %q, want the mock model %q", cfg.DemoTrafficModel, cfg.MockModel)
+	}
+}
+
+func TestParseOriginsCollapsesWildcard(t *testing.T) {
+	if got := parseOrigins("https://a.example, *"); len(got) != 1 || got[0] != "*" {
+		t.Errorf("parseOrigins = %v, want [*]", got)
+	}
+	if got := parseOrigins("https://a.example,https://b.example"); len(got) != 2 {
+		t.Errorf("parseOrigins = %v, want both origins", got)
+	}
+	if got := parseOrigins("  "); got != nil {
+		t.Errorf("parseOrigins empty = %v, want nil", got)
+	}
+}

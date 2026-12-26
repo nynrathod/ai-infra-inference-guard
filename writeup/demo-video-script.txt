@@ -1,0 +1,78 @@
+================================================================================
+ inference-guard - DEMO VIDEO SCRIPT   (target: ~5 minutes)
+================================================================================
+MARKUP
+  <ANGLE_BRACKETS> = values you fill at record time. They are NOT tracked by
+  check-placeholders.ps1; only results.txt uses [[...]] data placeholders.
+
+PRE-ROLL CHECKLIST (before recording)
+  [ ] cluster up; gateway and model-server pods Running
+  [ ] bench config points at the gateway address; one warm-up run completed
+      (first requests pay model-load costs - never shown on camera)
+  [ ] bench\results\ emptied, so the closing summary shows only this demo
+  [ ] open bench\run-all.ps1, note the exact single-scenario commands for
+      scenes 2-3 (paste-ready, no long typing on camera)
+  [ ] dry-run bench\chaos\pod-kill.ps1 once so its args are known-good
+  [ ] terminal: PowerShell 7, dark theme, 16 pt+, ~110x30, two panes:
+      left = commands, right = kubectl get pods -w (leave it running)
+
+--------------------------------------------------------------------------------
+SCENE 1 - HOOK                                        0:00-0:30
+--------------------------------------------------------------------------------
+TYPE (left):   kubectl get nodes -L cloud.google.com/gke-accelerator
+SAY:   "A multi-tenant LLM inference gateway on GKE, backed by L4 Spot GPUs.
+        Two teams share one GPU pool. In the next five minutes: what happens
+        when one team tries to take all of it - and what happens when the
+        cloud takes the GPU back."
+SHOW:  the L4 Spot node pool in the node list; right pane already streaming
+       kubectl get pods -w.
+
+--------------------------------------------------------------------------------
+SCENE 2 - TWO TENANTS, ONE POOL                       0:30-2:00
+--------------------------------------------------------------------------------
+TYPE (left):   <steady-tenant scenario command from bench\run-all.ps1>
+SAY:   "Tenant A: a steady chat workload. TTFT flat, goodput stable."
+WAIT for the run to finish so the numbers land on screen.
+TYPE (left):   <mixed steady + noisy scenario command from bench\run-all.ps1>
+SAY:   "Now tenant B joins at several times the rate. The gateway answers B
+        with 429s and a Retry-After - and A's p95 TTFT barely moves. B pays
+        for B's greed; A does not."
+SHOW:  the per-tenant table: B's rate_limited column non-zero, A's
+       ttft_p95_ms close to its solo value. Say the numbers out loud,
+       rounded ("about forty milliseconds").
+
+--------------------------------------------------------------------------------
+SCENE 3 - THE CLOUD TAKES THE GPU BACK                2:00-3:30
+--------------------------------------------------------------------------------
+TYPE (left):   bench\chaos\pod-kill.ps1 <args>
+SAY:   "Worst case on Spot: the model-server pod dies mid-stream, mid-run.
+        In-flight requests fail fast with a retriable error instead of
+        hanging; the client backs off, the replacement pod schedules, and
+        the steady tenant is streaming again - all inside the same run."
+SHOW:  right pane: pod Terminating -> new pod Pending -> Running; then the
+       bench run continuing in the left pane.
+EDIT:  dead air while the pod reschedules may be cut; say "sped up" if you
+       cut mid-scene.
+
+--------------------------------------------------------------------------------
+SCENE 4 - THE RECEIPTS                                3:30-4:30
+--------------------------------------------------------------------------------
+TYPE (left):   bench\summarize.ps1
+SAY:   "Everything you just watched is in the reports: per-tenant success
+        counts, 429s, TTFT p50 and p95, goodput, worst Retry-After. One
+        command, one table - no dashboard to babysit."
+SHOW:  the summary table; read one row per tenant, pointing at the columns.
+
+--------------------------------------------------------------------------------
+SCENE 5 - CLOSE                                       4:30-5:00
+--------------------------------------------------------------------------------
+SAY:   "Tenant isolation, fairness under greed, graceful degradation on Spot
+        preemption, and reproducible numbers - from a small Go gateway.
+        Repo link in the description."
+TYPE (left):   kubectl get pods        (calm green screen for the outro)
+
+EDITING NOTES
+  - Zoom in on the per-tenant tables (scenes 2 and 4); rest full-frame.
+  - Never speed up load runs; only pod rescheduling.
+  - Caption the metric name when you say it: TTFT, goodput, 429, Retry-After.
+  - If a take dies mid-scene, restart from the top of the scene, not the video.

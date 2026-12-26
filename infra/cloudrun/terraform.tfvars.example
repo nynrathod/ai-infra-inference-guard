@@ -1,0 +1,14 @@
+# Copy this file to terraform.tfvars and fill in your own values.
+# terraform.tfvars itself is git-ignored on purpose.
+#
+# project_id and region: use the SAME values as your Kubernetes stack's
+# terraform.tfvars — the demo runs beside it in one project, it does not
+# need its own.
+
+project_id = "your-gcp-project-id"
+
+region = "us-central1"
+
+# The GitHub repository allowed to deploy via Workload Identity Federation.
+github_owner = "nynrathod"
+github_repo  = "ai-infra-inference-guard"

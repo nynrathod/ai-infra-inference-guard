@@ -15,6 +15,24 @@ import (
 // request, attributed to the authenticated tenant.
 type TTFTObserver func(tenant string, d time.Duration)
 
+// RequestOutcome is one completed gateway request as seen by the
+// instrumentation middleware: the same numbers Prometheus receives, in a
+// form the demo console can serve directly. Code carries the machine-
+// readable error envelope code (e.g. tenant_concurrency_limit) for failed
+// requests and is empty for successes.
+type RequestOutcome struct {
+	Tenant     string
+	Status     int
+	Code       string
+	Duration   time.Duration
+	TTFT       time.Duration
+	HasTTFT    bool
+	RetryAfter string
+}
+
+// RequestObserver receives every instrumented request outcome.
+type RequestObserver func(RequestOutcome)
+
 // Metrics is the gateway's Prometheus instrumentation. All instruments are
 // registered on a private registry so the gateway never collides with
 // default-process collectors and tests run in isolation.
@@ -29,6 +47,9 @@ type Metrics struct {
 
 	ttftMu       sync.RWMutex
 	ttftObserver TTFTObserver
+
+	reqMu       sync.RWMutex
+	reqObserver RequestObserver
 }
 
 // New returns an initialized Metrics ready to be wired into the handler
@@ -102,6 +123,25 @@ func (m *Metrics) notifyTTFT(tenant string, d time.Duration) {
 	m.ttftMu.RUnlock()
 	if o != nil {
 		o(tenant, d)
+	}
+}
+
+// SetRequestObserver registers a callback invoked for every completed
+// request on the instrumented path — the single funnel the demo console
+// consumes instead of reading Prometheus back. Pass nil to detach.
+func (m *Metrics) SetRequestObserver(o RequestObserver) {
+	m.reqMu.Lock()
+	m.reqObserver = o
+	m.reqMu.Unlock()
+}
+
+// notifyRequest invokes the registered request observer, if any.
+func (m *Metrics) notifyRequest(o RequestOutcome) {
+	m.reqMu.RLock()
+	observer := m.reqObserver
+	m.reqMu.RUnlock()
+	if observer != nil {
+		observer(o)
 	}
 }
 

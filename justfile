@@ -494,3 +494,99 @@ local-up:
     kubectl apply -k deploy/local ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; \
     kubectl -n inference-guard create secret generic gateway-api-keys --from-literal='api-keys=dev-key-a=tenant-a,dev-key-b=tenant-b' --dry-run=client -o yaml | kubectl apply -f - ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; \
     echo 'Local stack applied. Next: just gateway-smoke (with the kind context active)'
+
+# --------------------------------------------------------------------------
+# Demo stack (Cloud Run) - completely separate from the recipes above:
+# different terraform directory (infra/cloudrun), different image repository
+# (inference-guard-demo), different identities. The cluster recipes - plan,
+# up, down, local-up - are untouched and keep their exact behaviour.
+
+demo_tf_dir := "infra/cloudrun"
+
+# demo terraform init + validate
+[unix]
+cloudrun-check:
+    @terraform -chdir={{demo_tf_dir}} init && terraform -chdir={{demo_tf_dir}} validate
+
+[windows]
+cloudrun-check:
+    @terraform -chdir={{demo_tf_dir}} init ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; terraform -chdir={{demo_tf_dir}} validate ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# demo terraform plan (free: the bootstrap only creates free-to-hold or
+# cents-per-month resources - see infra/cloudrun/main.tf)
+[unix]
+cloudrun-plan:
+    @terraform -chdir={{demo_tf_dir}} plan
+
+[windows]
+cloudrun-plan:
+    @terraform -chdir={{demo_tf_dir}} plan ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# one-time demo bootstrap: image repository + GitHub Actions deploy identity
+# (fill in infra/cloudrun/terraform.tfvars first - same project/region as the
+# cluster stack; then set the printed outputs as GitHub secrets)
+[unix]
+cloudrun-up:
+    @terraform -chdir={{demo_tf_dir}} init && terraform -chdir={{demo_tf_dir}} apply -auto-approve && \
+    echo "Set the GitHub secrets GCP_WIF_PROVIDER / GCP_DEPLOY_SA / GCP_PROJECT_ID / GCP_REGION from the outputs above."
+
+[windows]
+cloudrun-up:
+    @terraform -chdir={{demo_tf_dir}} init ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; \
+    terraform -chdir={{demo_tf_dir}} apply -auto-approve ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; \
+    echo 'Set the GitHub secrets GCP_WIF_PROVIDER / GCP_DEPLOY_SA / GCP_PROJECT_ID / GCP_REGION from the outputs above.'
+
+# build + deploy the demo gateway to Cloud Run (scale-to-zero, idle cost $0)
+# and smoke-test the live URL; needs the one-time just cloudrun-up first
+[unix]
+cloudrun-deploy PROJECT REGION:
+    @bash cloudrun/deploy.sh {{PROJECT}} {{REGION}}
+
+[windows]
+cloudrun-deploy PROJECT REGION:
+    @bash cloudrun/deploy.sh {{PROJECT}} {{REGION}} ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# run the demo gateway locally (no GCP, no Kubernetes, no Docker): demo API,
+# sandbox keys and the built-in model server all on http://127.0.0.1:8080;
+# point the React console at it with VITE_API_BASE_URL=http://localhost:8080
+[unix]
+demo-local:
+    @GATEWAY_ADDR=127.0.0.1:8080 \
+    GATEWAY_UPSTREAM=http://127.0.0.1:8001 \
+    GATEWAY_API_KEYS="dev-key-a=tenant-a,dev-key-b=tenant-b" \
+    GATEWAY_DEMO_ENABLED=true \
+    GATEWAY_MOCK_ENABLED=true \
+    go run ./cmd/gateway
+
+[windows]
+demo-local:
+    @$env:GATEWAY_ADDR='127.0.0.1:8080' ; \
+    $env:GATEWAY_UPSTREAM='http://127.0.0.1:8001' ; \
+    $env:GATEWAY_API_KEYS='dev-key-a=tenant-a,dev-key-b=tenant-b' ; \
+    $env:GATEWAY_DEMO_ENABLED='true' ; \
+    $env:GATEWAY_MOCK_ENABLED='true' ; \
+    go run ./cmd/gateway
+
+# stop paying for the demo: delete the Cloud Run service, then destroy the
+# bootstrap; ends with the same cost check as `just down`
+[unix]
+cloudrun-down PROJECT REGION:
+    @echo "== deleting the Cloud Run service" ; \
+    gcloud run services delete inference-guard-gateway --project={{PROJECT}} --region={{REGION}} --quiet || true ; \
+    echo "== terraform destroy (the demo bootstrap only - not the cluster stack)" ; \
+    terraform -chdir={{demo_tf_dir}} destroy ; \
+    echo "== cost check - anything listed below would still be billing:" ; \
+    gcloud run services list ; \
+    gcloud artifacts repositories list ; \
+    exit 0
+
+[windows]
+cloudrun-down PROJECT REGION:
+    @echo '== deleting the Cloud Run service' ; \
+    gcloud run services delete inference-guard-gateway --project={{PROJECT}} --region={{REGION}} --quiet ; \
+    echo '== terraform destroy (the demo bootstrap only - not the cluster stack)' ; \
+    terraform -chdir={{demo_tf_dir}} destroy ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } ; \
+    echo '== cost check - anything listed below would still be billing:' ; \
+    gcloud run services list ; \
+    gcloud artifacts repositories list ; \
+    exit 0
