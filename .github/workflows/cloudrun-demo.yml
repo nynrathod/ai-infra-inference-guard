@@ -124,7 +124,9 @@ jobs:
             echo 'env_vars<<ENVEOF'
             echo 'GATEWAY_ADDR=:8080'
             echo 'GATEWAY_UPSTREAM=http://127.0.0.1:8001'
-            echo "GATEWAY_API_KEYS=${DEMO_KEYS:-dev-key-a=tenant-a,dev-key-b=tenant-b}"
+            API_KEYS="${DEMO_KEYS:-dev-key-a=tenant-a,dev-key-b=tenant-b}"
+            API_KEYS="${API_KEYS//,/\\,}"
+            echo "GATEWAY_API_KEYS=${API_KEYS}"
             echo 'GATEWAY_DEMO_ENABLED=true'
             echo 'GATEWAY_MOCK_ENABLED=true'
             echo 'GATEWAY_MOCK_ADDR=127.0.0.1:8001'
@@ -145,6 +147,7 @@ jobs:
           image: ${{ steps.build.outputs.image }}
           region: ${{ secrets.GCP_REGION }}
           env_vars: ${{ steps.env.outputs.env_vars }}
+          env_vars_update_strategy: overwrite
           flags: >-
             --allow-unauthenticated
             --cpu=1
