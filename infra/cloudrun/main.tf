@@ -120,7 +120,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.owner"      = "assertion.repository_owner"
   }
 
-  attribute_condition = "assertion.repository_owner == '${var.github_owner}' && assertion.repository == '${var.github_repo}'"
+  attribute_condition = "assertion.repository_owner == '${var.github_owner}' && assertion.repository == '${var.github_owner}/${var.github_repo}'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -159,5 +159,5 @@ resource "google_service_account_iam_member" "deployer_actas_default" {
 resource "google_service_account_iam_member" "deployer_wif" {
   service_account_id = google_service_account.deployer.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.demo.workload_identity_pool_id}"
+  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.demo.workload_identity_pool_id}/attribute.repository/${var.github_owner}/${var.github_repo}"
 }
